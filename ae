@@ -327,23 +327,51 @@ local function updatePathLineVisual(waypoints, curIdx, curPos)
     end
 end
 
+local function markDoorModelPassable(doorModel)
+    if not (doorModel and doorModel:IsA("Model")) then return end
+    for _, p in ipairs(doorModel:GetDescendants()) do
+        if p:IsA("BasePart") and p.CanCollide and not p:FindFirstChild("_SupportS_PassDoor") then
+            local m = Instance.new("PathfindingModifier")
+            m.Name = "_SupportS_PassDoor"
+            m.PassThrough = true
+            m.Parent = p
+        end
+    end
+end
+
 --// Mark ALL collidable parts inside DoorSystem (including BulletBlocker, DoorBase, DoorVeneer) passable for PathfindingService
 local function markPassableDoors()
     local map = workspace:FindFirstChild("Map")
     if not map then return end
     for _, d in ipairs(map:GetDescendants()) do
         if d.Name == "DoorSystem" and d:IsA("Model") then
-            for _, p in ipairs(d:GetDescendants()) do
-                if p:IsA("BasePart") and p.CanCollide and not p:FindFirstChild("_SupportS_PassDoor") then
-                    local m = Instance.new("PathfindingModifier")
-                    m.Name = "_SupportS_PassDoor"
-                    m.PassThrough = true
-                    m.Parent = p
-                end
-            end
+            markDoorModelPassable(d)
         end
     end
 end
+
+-- Auto-mark newly streamed-in DoorSystem models (e.g. Dealership / other tiles under StreamingEnabled!)
+pcall(function()
+    local map = workspace:FindFirstChild("Map")
+    if map then
+        trackConn(map.DescendantAdded:Connect(function(d)
+            if cleanedUp then return end
+            if d.Name == "DoorSystem" and d:IsA("Model") then
+                task.defer(function()
+                    task.wait(0.2)
+                    pcall(markDoorModelPassable, d)
+                end)
+            elseif d:IsA("BasePart") and d.CanCollide and d.Parent and d.Parent.Name == "DoorSystem" then
+                if not d:FindFirstChild("_SupportS_PassDoor") then
+                    local m = Instance.new("PathfindingModifier")
+                    m.Name = "_SupportS_PassDoor"
+                    m.PassThrough = true
+                    m.Parent = d
+                end
+            end
+        end))
+    end
+end)
 
 local function refreshDoorHighlights()
     clearDoorHighlights()
@@ -2173,18 +2201,23 @@ local function tryAutoSpinStarterVehicle(checkCancel)
     State.Status = State.FishStatus
     pcall(markPassableDoors)
 
-    -- Walk to Dealership (streams in Car Crate if not yet loaded)
+    -- Walk to Dealership (streams in Car Crate & Dealership doors if not yet loaded)
     local opt, cratePos = findCarCrateBasicOption()
     local targetDest = cratePos or DEALERSHIP_POS
-    local okMove = moveToPos(targetDest, 8.0, checkCancel, 120)
+    local okMove = moveToPos(targetDest, 14.0, checkCancel, 120)
     if not okMove or (checkCancel and checkCancel()) then return false end
-    task.wait(0.5)
+    -- Now that Dealership is streamed in, mark its DoorSystem passable immediately before walking inside!
+    pcall(markPassableDoors)
+    task.wait(0.45)
 
-    -- Re-scan Car Crate now that Dealership is streamed in, and walk right up to it
+    -- Re-scan Car Crate now that Dealership is streamed in, and walk cleanly inside to it
     opt, cratePos = findCarCrateBasicOption()
-    if cratePos and distXZ((getChar() and LocalPlayer.Character.HumanoidRootPart.Position) or cratePos, cratePos) > 9 then
-        moveToPos(cratePos, 7.0, checkCancel, 30)
-        task.wait(0.35)
+    if cratePos then
+        local _, hrpNow = getChar()
+        if hrpNow and distXZ(hrpNow.Position, cratePos) > 8 then
+            moveToPos(cratePos, 7.0, checkCancel, 35)
+            task.wait(0.35)
+        end
     end
 
     if opt then
