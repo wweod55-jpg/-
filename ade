@@ -2172,11 +2172,16 @@ local function findCarCrateBasicOption()
             local opts = inst:FindFirstChild("CrateOptions")
             local basic = opts and opts:FindFirstChild("Basic")
             if basic then
-                return basic, getPos(inst)
+                -- Stand directly in the glowing red circle (TouchPart / Beacon), NOT on top of the podium!
+                local touchPart = inst:FindFirstChild("TouchPart", true)
+                    or inst:FindFirstChild("Beacon", true)
+                    or inst:FindFirstChild("Trigger", true)
+                local pos = (touchPart and getPos(touchPart)) or getPos(inst)
+                return basic, pos, inst
             end
         end
     end
-    return nil, nil
+    return nil, nil, nil
 end
 
 local function tryAutoSpinStarterVehicle(checkCancel)
@@ -2260,8 +2265,15 @@ local function tryAutoSpinStarterVehicle(checkCancel)
                 moveToPos(bestDoor - outDir * 7, 4.5, checkCancel, 20)
             end
         end
-        moveToPos(cratePos, 7.0, checkCancel, 35)
-        task.wait(0.35)
+        moveToPos(cratePos, 2.0, checkCancel, 35)
+        task.wait(0.45)
+        local _, _, crateModel = findCarCrateBasicOption()
+        local tp = crateModel and (crateModel:FindFirstChild("TouchPart", true) or crateModel:FindFirstChild("Beacon", true))
+        local _, curHrp = getChar()
+        if tp and tp:IsA("BasePart") and curHrp and type(firetouchinterest) == "function" then
+            pcall(firetouchinterest, curHrp, tp, 0)
+            task.wait(0.25)
+        end
         opt = findCarCrateBasicOption()
         if tryOpenNow() then return true end
     end
