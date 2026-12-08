@@ -436,6 +436,13 @@ local ShopZones = {
         door    = Vector3.new(255, 255, -235),
         inside  = Vector3.new(255, 255, -242),
     },
+    dealership = {
+        center  = Vector3.new(121, 255, 520),
+        radius  = 44,
+        outside = Vector3.new(118.5, 255, 462),
+        door    = Vector3.new(118.5, 255, 472),
+        inside  = Vector3.new(118.5, 255, 483),
+    },
 }
 
 local function detectShopZone(pos)
@@ -460,15 +467,15 @@ local function buildDoorRoute(curPos, targetPos)
         if distXZ(curPos, startZ.outside) > distXZ(startZ.inside, startZ.outside) then
             table.insert(stages, { pos = startZ.inside, stop = 4.0 })
         end
-        table.insert(stages, { pos = startZ.door, stop = 3.2 })
-        table.insert(stages, { pos = startZ.outside, stop = 4.5 })
+        table.insert(stages, { pos = startZ.door, stop = 3.2, direct = true })
+        table.insert(stages, { pos = startZ.outside, stop = 4.5, direct = true })
     end
 
-    -- 2. Approach target building's front door along streets, then walk cleanly inside
+    -- 2. Approach target building's front door along streets, then walk STRAIGHT through push-door inside!
     if endZ then
         table.insert(stages, { pos = endZ.outside, stop = 4.5 })
-        table.insert(stages, { pos = endZ.door, stop = 3.2 })
-        table.insert(stages, { pos = endZ.inside, stop = 4.5 })
+        table.insert(stages, { pos = endZ.door, stop = 3.2, direct = true })
+        table.insert(stages, { pos = endZ.inside, stop = 4.5, direct = true })
     end
 
     table.insert(stages, { pos = targetPos, stop = nil })
@@ -584,7 +591,7 @@ local function computeSmartPath(curPos, targetPos)
     return nil
 end
 
-local function moveToStage(targetPos, stopDist, checkCancel, deadline)
+local function moveToStage(targetPos, stopDist, checkCancel, deadline, isDirectDoor)
     local c, hrp, hum = getChar()
     if not (c and hrp and hum) or hum.Health <= 0 then return false end
     local r = stopDist or 4.5
@@ -619,6 +626,13 @@ local function moveToStage(targetPos, stopDist, checkCancel, deadline)
         end
 
         keepSprinting()
+
+        -- Direct push-door mode: push straight through the hinged door without 9-ray dodging sideways away from it!
+        if isDirectDoor then
+            hum:MoveTo(targetPos)
+            task.wait(0.06)
+            continue
+        end
 
         local now = os.clock()
         -- Recompute path only when we don't have one, finished all waypoints, or every 5s
@@ -759,7 +773,7 @@ local function moveToPos(targetPos, stopDist, checkCancel, timeout)
     local ok = true
     for i, st in ipairs(stages) do
         local stStop = st.stop or finalStop
-        if not moveToStage(st.pos, stStop, checkCancel, deadline) then
+        if not moveToStage(st.pos, stStop, checkCancel, deadline, st.direct) then
             ok = false
             break
         end
@@ -2161,7 +2175,7 @@ end
 
 --// AUTO SPIN STARTER CAR CRATE ONCE (if player owns NO car/bike yet & has >= $500 at Dealership Car Cases!)
 local CollectionService = game:GetService("CollectionService")
-local DEALERSHIP_POS = Vector3.new(105, 255, 496)
+local DEALERSHIP_POS = Vector3.new(121, 254, 529) -- Exact Car Crate red circle (TouchPart) inside PrestigeCarDealer!
 local CAR_CRATE_COST = 500
 local lastCarSpinT = 0
 
@@ -2206,24 +2220,51 @@ local function tryAutoSpinStarterVehicle(checkCancel)
     State.Status = State.FishStatus
     pcall(markPassableDoors)
 
-    -- Walk near Dealership (stopDist=32 so it streams in immediately without circling the glass!)
-    local opt, cratePos = findCarCrateBasicOption()
-    local targetDest = cratePos or DEALERSHIP_POS
-    local okMove = moveToPos(targetDest, 32.0, checkCancel, 120)
+    -- Route cleanly through ShopZones.dealership WELCOME door straight into the red circle (121, 254, 529)!
+    local okMove = moveToPos(DEALERSHIP_POS, 2.2, checkCancel, 120)
     if not okMove or (checkCancel and checkCancel()) then return false end
     pcall(markPassableDoors)
-    task.wait(0.45)
+    task.wait(0.4)
 
-    -- 1. Try opening Basic ($500) Car Crate immediately from right here
-    opt, cratePos = findCarCrateBasicOption()
-    local function tryOpenNow()
-        if not opt then return false end
+    local opt, cratePos, crateModel = findCarCrateBasicOption()
+    if cratePos then
+        local _, curHrp = getChar()
+        if curHrp and distXZ(curHrp.Position, cratePos) > 3.0 then
+            moveToPos(cratePos, 1.8, checkCancel, 25)
+            task.wait(0.35)
+        end
+    end
+
+    local tp = crateModel and (crateModel:FindFirstChild("TouchPart", true) or crateModel:FindFirstChild("Beacon", true))
+    local _, curHrp = getChar()
+    if tp and tp:IsA("BasePart") and curHrp and type(firetouchinterest) == "function" then
+        pcall(firetouchinterest, curHrp, tp, 0)
+        task.wait(0.25)
+    end
+
+    if opt then
         State.FishStatus = "กำลังสุ่มกล่องรถ Basic ($500) 1 รอบ..."
-        local okRes, res = pcall(function() return Net.get("open_crate", opt, "cash") end)
+        local method = "money"
+        pcall(function()
+            local CrateUI = require(Modules:WaitForChild("Game"):WaitForChild("CrateSystem"):WaitForChild("CrateUI"))
+            local m = CrateUI.purchase_method and CrateUI.purchase_method.get()
+            if type(m) == "string" and m ~= "" and m ~= "token" then
+                method = m
+            end
+        end)
+        local okRes, res = pcall(function() return Net.get("open_crate", opt, method) end)
+        if not (okRes and res) then
+            local fallback = (method == "money") and "cash" or "money"
+            okRes, res = pcall(function() return Net.get("open_crate", opt, fallback) end)
+        end
         if okRes and res then
             local t0 = os.clock()
-            while not cleanedUp and os.clock() - t0 < 9.0 do
+            while not cleanedUp and os.clock() - t0 < 10.0 do
                 if findOwnedVehicleItem() ~= nil then
+                    pcall(function()
+                        local CrateUI = require(Modules.Game.CrateSystem.CrateUI)
+                        if CrateUI.close then CrateUI.close() end
+                    end)
                     State.FishStatus = "สุ่มได้รถแล้ว! พร้อมเบิกขับทันที"
                     notify("Auto Spin Car", "สุ่มได้รถแล้ว! จะไม่สุ่มซ้ำอีก", 3.5)
                     task.wait(0.8)
@@ -2232,28 +2273,8 @@ local function tryAutoSpinStarterVehicle(checkCancel)
                 task.wait(0.35)
             end
         end
-        return findOwnedVehicleItem() ~= nil
     end
-
-    if tryOpenNow() then return true end
-
-    -- 2. Let PathfindingService route cleanly through Dealership's PassThrough DoorSystem straight into the red circle (TouchPart)!
-    if cratePos then
-        pcall(markPassableDoors)
-        task.wait(0.35)
-        moveToPos(cratePos, 2.0, checkCancel, 65)
-        task.wait(0.45)
-        local _, _, crateModel = findCarCrateBasicOption()
-        local tp = crateModel and (crateModel:FindFirstChild("TouchPart", true) or crateModel:FindFirstChild("Beacon", true))
-        local _, curHrp = getChar()
-        if tp and tp:IsA("BasePart") and curHrp and type(firetouchinterest) == "function" then
-            pcall(firetouchinterest, curHrp, tp, 0)
-            task.wait(0.25)
-        end
-        opt = findCarCrateBasicOption()
-        if tryOpenNow() then return true end
-    end
-    return false
+    return findOwnedVehicleItem() ~= nil
 end
 
 local function sellAllFishTrip()
