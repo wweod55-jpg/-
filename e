@@ -399,55 +399,52 @@ end
 pcall(markPassableDoors)
 pcall(refreshDoorHighlights)
 
---// Door-Aware Building Zones (exact Exterior Door coordinates for all 3 job shops)
+--// Door-Aware Building Zones (exact Interior AABB wall bounds + exact Exterior Door center coordinates)
 local ShopZones = {
     janitor = {
-        center  = Vector3.new(130, 255, -285),
-        radius  = 52,
-        outside = Vector3.new(105, 255, -238),
-        door    = Vector3.new(105, 255, -246),
-        inside  = Vector3.new(105, 255, -254),
+        minX = 100.5, maxX = 181.2, minZ = -315.0, maxZ = -246.2,
+        outside = Vector3.new(106.2, 255, -238.0),
+        door    = Vector3.new(106.2, 255, -245.8),
+        inside  = Vector3.new(106.2, 255, -253.5),
     },
     shelf_stocker = {
-        center  = Vector3.new(145, 255, 190),
-        radius  = 42,
-        outside = Vector3.new(136, 255, 152),
-        door    = Vector3.new(136, 255, 160),
-        inside  = Vector3.new(136, 255, 168),
+        minX = 87.8, maxX = 170.8, minZ = 160.2, maxZ = 216.6,
+        outside = Vector3.new(129.3, 255, 151.5),
+        door    = Vector3.new(129.3, 255, 159.8),
+        inside  = Vector3.new(129.3, 255, 167.5),
     },
     steakhouse_cook = {
-        center  = Vector3.new(-255, 255, 365),
-        radius  = 55,
-        outside = Vector3.new(-267, 255, 424),
-        door    = Vector3.new(-267, 255, 416),
-        inside  = Vector3.new(-267, 255, 408),
+        minX = -287.8, maxX = -229.8, minZ = 328.4, maxZ = 415.6,
+        outside = Vector3.new(-274.9, 255, 424.0),
+        door    = Vector3.new(-274.9, 255, 416.0),
+        inside  = Vector3.new(-274.9, 255, 407.5),
     },
     hardware_store = {
-        center  = Vector3.new(-136, 255, 154),
-        radius  = 42,
-        outside = Vector3.new(-90, 255, 176),
-        door    = Vector3.new(-98, 255, 176),
-        inside  = Vector3.new(-106, 255, 176),
+        minX = -156.5, maxX = -99.2, minZ = 109.5, maxZ = 205.5,
+        outside = Vector3.new(-90.5, 255, 181.6),
+        door    = Vector3.new(-98.8, 255, 181.6),
+        inside  = Vector3.new(-106.5, 255, 181.6),
     },
     bike_shop = {
-        center  = Vector3.new(248, 255, -270),
-        radius  = 45,
-        outside = Vector3.new(255, 255, -228),
-        door    = Vector3.new(255, 255, -235),
-        inside  = Vector3.new(255, 255, -242),
+        minX = 231.5, maxX = 276.4, minZ = -313.2, maxZ = -235.3,
+        outside = Vector3.new(255.0, 255, -228.0),
+        door    = Vector3.new(255.0, 255, -235.0),
+        inside  = Vector3.new(255.0, 255, -242.0),
     },
     dealership = {
-        center  = Vector3.new(121, 255, 520),
-        radius  = 44,
-        outside = Vector3.new(118.5, 255, 462),
-        door    = Vector3.new(118.5, 255, 472),
-        inside  = Vector3.new(118.5, 255, 483),
+        minX = 79.5, maxX = 165.2, minZ = 472.6, maxZ = 568.0,
+        outside = Vector3.new(118.5, 255, 462.0),
+        door    = Vector3.new(118.5, 255, 472.2),
+        inside  = Vector3.new(118.5, 255, 483.0),
     },
 }
 
 local function detectShopZone(pos)
+    if pos.Y < 245 or pos.Y > 272 then
+        return nil, nil
+    end
     for id, z in pairs(ShopZones) do
-        if distXZ(pos, z.center) <= z.radius then
+        if pos.X >= z.minX and pos.X <= z.maxX and pos.Z >= z.minZ and pos.Z <= z.maxZ then
             return id, z
         end
     end
@@ -458,29 +455,29 @@ local function buildDoorRoute(curPos, targetPos)
     local startId, startZ = detectShopZone(curPos)
     local endId, endZ = detectShopZone(targetPos)
     if startId == endId then
-        return { { pos = targetPos, stop = nil } }
+        return { { pos = targetPos, stop = nil, direct = (startId == "dealership") } }
     end
 
     local stages = {}
-    -- 1. Exit current building cleanly through its front door
+    -- 1. Exit current building cleanly through its front door center
     if startZ then
-        local useDirect = (startId == "dealership")
-        if distXZ(curPos, startZ.outside) > distXZ(startZ.inside, startZ.outside) then
-            table.insert(stages, { pos = startZ.inside, stop = 4.0 })
+        if distXZ(curPos, startZ.door) > 6.5 then
+            table.insert(stages, { pos = startZ.inside, stop = 3.8, direct = (startId == "dealership") })
         end
-        table.insert(stages, { pos = startZ.door, stop = 3.2, direct = useDirect })
-        table.insert(stages, { pos = startZ.outside, stop = 4.5, direct = useDirect })
+        table.insert(stages, { pos = startZ.door, stop = 3.0, direct = true })
+        table.insert(stages, { pos = startZ.outside, stop = 4.0, direct = true })
     end
 
-    -- 2. Approach target building's front door along streets, then walk cleanly inside
+    -- 2. Approach target building's front door along streets, then push cleanly inside
     if endZ then
-        local useDirect = (endId == "dealership")
-        table.insert(stages, { pos = endZ.outside, stop = 4.5 })
-        table.insert(stages, { pos = endZ.door, stop = 3.2, direct = useDirect })
-        table.insert(stages, { pos = endZ.inside, stop = 4.5, direct = useDirect })
+        if distXZ(curPos, endZ.door) > 6.5 then
+            table.insert(stages, { pos = endZ.outside, stop = 4.0 })
+        end
+        table.insert(stages, { pos = endZ.door, stop = 3.0, direct = true })
+        table.insert(stages, { pos = endZ.inside, stop = 4.0, direct = true })
     end
 
-    table.insert(stages, { pos = targetPos, stop = nil })
+    table.insert(stages, { pos = targetPos, stop = nil, direct = (endId == "dealership") })
     return stages
 end
 
@@ -562,7 +559,18 @@ local function computeSmartPath(curPos, targetPos)
         if okP and path.Status == Enum.PathStatus.Success then
             local wps = path:GetWaypoints()
             if #wps >= 2 then
-                return wps
+                -- Reject bogus roof-level paths (e.g. PrestigeCarDealer ceiling Y=278 while player is indoors at Y=254!)
+                local allowHeight = math.max(10, math.abs(targetPos.Y - curPos.Y) + 6)
+                local validY = true
+                for _, wp in ipairs(wps) do
+                    if math.abs(wp.Position.Y - curPos.Y) > allowHeight then
+                        validY = false
+                        break
+                    end
+                end
+                if validY then
+                    return wps
+                end
             end
         end
         return nil
@@ -603,6 +611,7 @@ local function moveToStage(targetPos, stopDist, checkCancel, deadline, isDirectD
     local lastPos = hrp.Position
     local lastPathT = 0
     local lastDrawT = 0
+    local lastHopT = 0
     local waypoints, wpIdx = nil, 1
 
     while not cleanedUp and os.clock() < deadline do
@@ -629,10 +638,26 @@ local function moveToStage(targetPos, stopDist, checkCancel, deadline, isDirectD
 
         keepSprinting()
 
-        -- Direct push-door mode: push straight through the hinged door without 9-ray dodging sideways away from it!
+        -- Direct push-door / showroom mode: walk straight without PathfindingService routing onto roofs!
         if isDirectDoor then
-            hum:MoveTo(targetPos)
-            task.wait(0.06)
+            local nowD = os.clock()
+            if (curPos - lastPos).Magnitude > 1.2 then
+                lastPos = curPos
+                stuckT = nowD
+            end
+            if nowD - stuckT > 1.2 then
+                local toT = Vector3.new(targetPos.X - curPos.X, 0, targetPos.Z - curPos.Z)
+                if toT.Magnitude > 0.1 then toT = toT.Unit else toT = Vector3.new(0, 0, -1) end
+                local side = Vector3.new(-toT.Z * stuckSide, 0, toT.X * stuckSide)
+                stuckSide = -stuckSide
+                hum:MoveTo(curPos + side * 4.5)
+                task.wait(0.28)
+                stuckT = os.clock()
+                lastPos = hrp.Position
+            else
+                hum:MoveTo(targetPos)
+                task.wait(0.06)
+            end
             continue
         end
 
@@ -679,16 +704,29 @@ local function moveToStage(targetPos, stopDist, checkCancel, deadline, isDirectD
         local toGoal = Vector3.new(subGoal.X - curPos.X, 0, subGoal.Z - curPos.Z)
         if toGoal.Magnitude > 0.05 then toGoal = toGoal.Unit else toGoal = Vector3.new(0, 0, -1) end
 
-        -- Real-time low fence detector (works on Mobile Delta & PC!): low ray hits fence + high ray clear -> hop right over!
-        local fenceParams = RaycastParams.new()
-        fenceParams.FilterType = Enum.RaycastFilterType.Exclude
-        fenceParams.FilterDescendantsInstances = { c, debugFolder, pathLineFolder }
-        fenceParams.RespectCanCollide = true
-        local lowHit  = workspace:Raycast(curPos + Vector3.new(0, -0.8, 0), toGoal * 3.8, fenceParams)
-        local highHit = workspace:Raycast(curPos + Vector3.new(0, 3.6, 0), toGoal * 4.2, fenceParams)
-        local isLowFence = (lowHit ~= nil) and (highHit == nil)
+        -- Real-time low fence detector (outdoors only, real low obstacles <= 5.5 studs tall, never walls/ATMs!)
+        local isIndoorsNow = detectShopZone(curPos) ~= nil
+        local isLowFence = false
+        local highHit = nil
+        if (not isIndoorsNow) and d > 7 then
+            local fenceParams = RaycastParams.new()
+            fenceParams.FilterType = Enum.RaycastFilterType.Exclude
+            fenceParams.FilterDescendantsInstances = { c, debugFolder, pathLineFolder }
+            fenceParams.RespectCanCollide = true
+            local lowHit = workspace:Raycast(curPos + Vector3.new(0, -0.8, 0), toGoal * 3.6, fenceParams)
+            highHit = workspace:Raycast(curPos + Vector3.new(0, 3.6, 0), toGoal * 4.2, fenceParams)
+            if lowHit ~= nil and highHit == nil then
+                local inst = lowHit.Instance
+                local isATMOrWall = inst:FindFirstAncestor("ATMs") ~= nil or inst:FindFirstAncestor("ATM") ~= nil
+                if (not isATMOrWall) and inst.Size.Y <= 5.5 then
+                    isLowFence = true
+                end
+            end
+        end
 
         local function hopOverFence()
+            if os.clock() - lastHopT < 0.95 then return end
+            lastHopT = os.clock()
             pcall(function()
                 hum.Jump = true
                 hum:ChangeState(Enum.HumanoidStateType.Jumping)
@@ -712,19 +750,18 @@ local function moveToStage(targetPos, stopDist, checkCancel, deadline, isDirectD
         end
 
         if now - stuckT > 1.1 then
-            if isLowFence or highHit == nil then
-                -- Jump straight over the fence instead of sidestepping into it!
+            if (not isIndoorsNow) and isLowFence then
+                -- Jump cleanly over an actual low fence
                 hopOverFence()
                 task.wait(0.32)
             else
-                -- Solid tall wall -> recompute path & sidestep
+                -- Solid wall / pillar / ATM -> recompute path & sidestep calmly (no kangaroo hopping!)
                 waypoints = nil
                 lastPathT = 0
-                hum.Jump = true
                 local side = Vector3.new(-toGoal.Z * stuckSide, 0, toGoal.X * stuckSide)
                 stuckSide = -stuckSide
-                hum:MoveTo(curPos + side * 5.5)
-                task.wait(0.30)
+                hum:MoveTo(curPos + side * 4.5)
+                task.wait(0.28)
             end
             stuckT = os.clock()
             lastPos = hrp.Position
@@ -736,10 +773,9 @@ local function moveToStage(targetPos, stopDist, checkCancel, deadline, isDirectD
                     hopOverFence()
                     task.wait(0.30)
                 else
-                    hum.Jump = true
                     local side = Vector3.new(-toGoal.Z * stuckSide, 0, toGoal.X * stuckSide)
                     stuckSide = -stuckSide
-                    hum:MoveTo(curPos + side * 5.5)
+                    hum:MoveTo(curPos + side * 5.0)
                     task.wait(0.28)
                 end
             else
@@ -803,6 +839,18 @@ local travelTo
 local function ensureJob(jobId)
     if LocalPlayer:GetAttribute("Job") == jobId then return true end
     local beacon, pos = findJobBeacon(jobId)
+    -- If the job shop is streamed out (e.g. far away at Prestige Car Dealership), walk back to the shop first so it streams in!
+    if not (beacon and pos) then
+        local z = ShopZones[jobId]
+        if z then
+            State.Status = "กำลังเดินกลับร้านงาน " .. tostring(jobId) .. "..."
+            pcall(markPassableDoors)
+            local okBack = moveToPos(z.inside, 8, function() return not State.AutoWork end, 145)
+            if not okBack or not State.AutoWork then return false end
+            task.wait(0.6)
+            beacon, pos = findJobBeacon(jobId)
+        end
+    end
     if not (beacon and pos) then
         State.Status = "หาจุดสมัครงานไม่เจอ: " .. tostring(jobId)
         return false
@@ -816,7 +864,7 @@ local function ensureJob(jobId)
     State.Status = "กำลังไปสมัครงาน " .. tostring(jobId) .. "..."
     pcall(markPassableDoors)
     -- Auto Work ALWAYS runs on foot (never summons/waits for vehicle; vehicle is for Auto Fishing only!)
-    local okMove = moveToPos(pos, 6, function() return not State.AutoWork end, 110)
+    local okMove = moveToPos(pos, 6, function() return not State.AutoWork end, 145)
     if not okMove then return false end
     task.wait(0.3)
     pcall(function() Net.send("apply_for_job", beacon) end)
@@ -893,13 +941,18 @@ local function doJanitorStep()
     end
 
     if not (bestObj and bestPos) then
+        if detectShopZone(hrp.Position) ~= "janitor" and ShopZones.janitor then
+            State.Status = "กำลังเดินกลับร้าน BurgerPlace..."
+            moveToPos(ShopZones.janitor.inside, 8, function() return not State.AutoWork end, 145)
+            return
+        end
         State.Status = "รอแอ่งน้ำที่ถูได้เกิดใหม่..."
         task.wait(1.5)
         return
     end
 
     State.Status = string.format("เดินไปถูพื้น (%.0fm)", bestD)
-    local arrived = moveToPos(bestPos, 1.0, function() return not State.AutoWork end, 25)
+    local arrived = moveToPos(bestPos, 1.0, function() return not State.AutoWork end, 60)
     if not arrived or not State.AutoWork then return end
 
     -- Stop completely on top of puddle center
@@ -1007,13 +1060,18 @@ local function doShelfStockerStep()
             end
         end
         if not (bestBox and bestPos) then
+            if detectShopZone(hrp.Position) ~= "shelf_stocker" and ShopZones.shelf_stocker then
+                State.Status = "กำลังเดินกลับร้าน Quick11..."
+                moveToPos(ShopZones.shelf_stocker.inside, 8, function() return not State.AutoWork end, 145)
+                return
+            end
             State.Status = "หากล่องจัดของไม่เจอ..."
             task.wait(1.5)
             return
         end
 
         State.Status = "วิ่งไปหยิบกล่อง..."
-        if not moveToPos(bestPos, 4.0, function() return not State.AutoWork end, 35) then return end
+        if not moveToPos(bestPos, 4.0, function() return not State.AutoWork end, 60) then return end
 
         local prompt = bestBox:FindFirstChildWhichIsA("ProximityPrompt", true)
         if prompt then
@@ -1140,13 +1198,18 @@ local function doSteakCookStep()
             end
         end
         if not (fridgeInst and fridgePos) then
+            if detectShopZone(hrp.Position) ~= "steakhouse_cook" and ShopZones.steakhouse_cook then
+                State.Status = "กำลังเดินกลับร้าน SteakHouse..."
+                moveToPos(ShopZones.steakhouse_cook.inside, 8, function() return not State.AutoWork end, 145)
+                return
+            end
             State.Status = "หาตู้เย็นสเต็กไม่เจอ..."
             task.wait(1.5)
             return
         end
 
         State.Status = "เดินไปหยิบสเต็กจากตู้เย็น..."
-        if not moveToPos(fridgePos, 5.5, function() return not State.AutoWork end, 25) then return end
+        if not moveToPos(fridgePos, 5.5, function() return not State.AutoWork end, 60) then return end
         local prompt = fridgeInst:FindFirstChildWhichIsA("ProximityPrompt", true)
         if prompt then
             triggerPrompt(prompt)
@@ -2013,26 +2076,37 @@ local function buyAtHardware(itemName, qty)
     return okBuy
 end
 
---// AUTO ATM DEPOSIT SYSTEM
+--// AUTO ATM DEPOSIT SYSTEM (exact ATM Area.Position standing zones in front of each ATM screen!)
 local KNOWN_ATMS = {
-    Vector3.new(-131, 255, 107),  -- near Hardware Store
-    Vector3.new(178, 255, -243),  -- near Burger Place / north road
-    Vector3.new(99, 255, -577),   -- north near Lil' Pond
-    Vector3.new(-201, 255, -574), -- northwest
-    Vector3.new(-197, 255, -246), -- near Gun Shop
-    Vector3.new(454, 256, 39),    -- east
-    Vector3.new(-508, 257, 183),  -- west
+    Vector3.new(-132.2, 255, 103.2),  -- near Hardware Store
+    Vector3.new(179.3, 255, -239.3),  -- Burger Place front sidewalk
+    Vector3.new(113.5, 255, 463.5),   -- Prestige Dealership front
+    Vector3.new(-156.8, 255, 439.2),  -- near SteakHouse
+    Vector3.new(-225.4, 255, 487.4),  -- south of SteakHouse
+    Vector3.new(99.9, 255, -573.5),   -- north near Lil' Pond
+    Vector3.new(-200.1, 255, -569.8), -- northwest
+    Vector3.new(-198.5, 255, -249.7), -- near Gun Shop
+    Vector3.new(452.5, 255, 35.6),    -- east
+    Vector3.new(-506.6, 255, 179.2),  -- west
+    Vector3.new(835.5, 255, -163.1),  -- far east
 }
+local QUICK11_INDOOR_ATM = Vector3.new(94.5, 255, 166.4)
 
 findNearestATM = function(fromPos)
+    -- If already inside Quick11 (e.g. doing Shelf Stocker), use the ATM right inside Quick11!
+    if detectShopZone(fromPos) == "shelf_stocker" then
+        return QUICK11_INDOOR_ATM
+    end
     local bestPos, bestD = KNOWN_ATMS[1], math.huge
-    -- Check live outdoor ATMs in workspace.Map.Props.ATMs first
+    -- Check live outdoor ATMs in workspace.Map.Props.ATMs using Area.Position (front standing zone, NOT wall pivot!)
     local props = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Props")
     local atmFolder = props and props:FindFirstChild("ATMs")
     if atmFolder then
         for _, m in ipairs(atmFolder:GetChildren()) do
-            local p = getPos(m)
-            if p then
+            local area = m:FindFirstChild("Area", true)
+            local rawPos = (area and area:IsA("BasePart")) and area.Position or getPos(m)
+            if rawPos then
+                local p = Vector3.new(rawPos.X, 255, rawPos.Z)
                 local d = distXZ(fromPos, p)
                 if d < bestD then
                     bestD = d
@@ -2165,9 +2239,9 @@ local function depositAtNearestATM(checkCancel, preferFoot)
         end
     end
 
-    -- Walk/sprint directly to the nearest ATM (fast & never stuck waiting for vehicle cooldown during Jobs!)
+    -- Walk/sprint directly to the nearest ATM (exact front Area center!)
     pcall(markPassableDoors)
-    local okMove = moveToPos(atmPos, 5.5, checkCancel, 90)
+    local okMove = moveToPos(atmPos, 4.0, checkCancel, 90)
     if not okMove then return false end
     task.wait(0.45)
     pcall(function() Net.get("transfer_funds", "hand", "bank", depositAmt) end)
@@ -2267,9 +2341,14 @@ local function tryAutoSpinStarterVehicle(checkCancel)
                         local CrateUI = require(Modules.Game.CrateSystem.CrateUI)
                         if CrateUI.close then CrateUI.close() end
                     end)
-                    State.FishStatus = "สุ่มได้รถแล้ว! พร้อมเบิกขับทันที"
-                    notify("Auto Spin Car", "สุ่มได้รถแล้ว! จะไม่สุ่มซ้ำอีก", 3.5)
-                    task.wait(0.8)
+                    State.FishStatus = "สุ่มได้รถแล้ว! กำลังออกจากโชว์รูม..."
+                    State.Status = State.FishStatus
+                    notify("Auto Spin Car", "สุ่มได้รถแล้ว! กำลังกลับไปทำงาน/ตกปลาต่อ", 3.5)
+                    task.wait(0.6)
+                    -- Step cleanly out of PrestigeCarDealer through GOODBYE door so work/fishing resumes immediately!
+                    if ShopZones.dealership and not (checkCancel and checkCancel()) then
+                        moveToPos(ShopZones.dealership.outside, 4.5, checkCancel, 35)
+                    end
                     return true
                 end
                 task.wait(0.35)
