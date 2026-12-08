@@ -764,6 +764,28 @@ local function findMopTool()
     return nil
 end
 
+local skippedPuddles = {}
+
+local function canCleanPuddle(obj)
+    if not (obj and obj.instance and obj.instance.Parent) then return false end
+    if skippedPuddles[obj] and os.clock() < skippedPuddles[obj] then return false end
+    -- Check AccessCheck module (e.g. "Reach Janitor Level 5 to clean this spill")
+    local ac = obj.instance:FindFirstChild("AccessCheck")
+    if ac and ac:IsA("ModuleScript") then
+        local okA, canA = pcall(function() return require(ac).can_access(Data) end)
+        if okA and canA == false then return false end
+    end
+    -- Check level attribute if present
+    local reqLvl = tonumber(obj.instance:GetAttribute("RequiredLevel") or obj.instance:GetAttribute("Level"))
+    if reqLvl and reqLvl > 1 then
+        local okL, jLvl = pcall(function() return XPFormula.xp_to_level((Data.xp and Data.xp.janitor) or 0) end)
+        if okL and tonumber(jLvl) and tonumber(jLvl) < reqLvl then
+            return false
+        end
+    end
+    return true
+end
+
 local function doJanitorStep()
     local c, hrp, hum = getChar()
     if not (c and hrp and hum) then return end
@@ -774,11 +796,11 @@ local function doJanitorStep()
         task.wait(0.25)
     end
 
-    -- Find nearest unmopped puddle
+    -- Find nearest unmopped & unlocked puddle
     local bestObj, bestPos, bestD = nil, nil, math.huge
     for _, obj in pairs(JanitorMod.class and JanitorMod.class.objects or {}) do
         local mopped = obj.states and obj.states.mopped and obj.states.mopped.get()
-        if mopped == false and obj.instance and obj.instance.Parent then
+        if mopped == false and canCleanPuddle(obj) then
             local p = getPos(obj.instance)
             if p then
                 local d = distXZ(hrp.Position, p)
@@ -792,7 +814,7 @@ local function doJanitorStep()
     end
 
     if not (bestObj and bestPos) then
-        State.Status = "รอแอ่งน้ำเกิดใหม่..."
+        State.Status = "รอแอ่งน้ำที่ถูได้เกิดใหม่..."
         task.wait(1.5)
         return
     end
@@ -807,11 +829,11 @@ local function doJanitorStep()
         hum:MoveTo(hrp.Position)
     end
 
-    -- Wait up to 2.5s for mopping progress bar to start (stand still on center)
+    -- Wait up to 2.2s for mopping progress bar to start (stand still on center)
     State.Status = "เริ่มถูพื้น..."
     local tStart = os.clock()
     local started = false
-    while not cleanedUp and State.AutoWork and os.clock() - tStart < 2.5 do
+    while not cleanedUp and State.AutoWork and os.clock() - tStart < 2.2 do
         local curMop = findMopTool()
         if curMop and curMop.Parent ~= LocalPlayer.Character then
             hum:EquipTool(curMop)
@@ -821,7 +843,6 @@ local function doJanitorStep()
             started = true
             break
         end
-        -- Tiny step toward exact center if Touched hasn't fired yet
         if hrp and distXZ(hrp.Position, bestPos) > 0.6 then
             hum:MoveTo(bestPos)
         end
@@ -829,6 +850,8 @@ local function doJanitorStep()
     end
 
     if not started then
+        -- Likely a level-locked spill (e.g. Janitor Lv.5+) -> blacklist for 35s and move to next puddle!
+        skippedPuddles[bestObj] = os.clock() + 35
         return
     end
 
@@ -2004,7 +2027,7 @@ withdrawFromNearestATM = function(amount, checkCancel)
     return true
 end
 
-local function depositAtNearestATM(checkCancel)
+local function depositAtNearestATM(checkCancel, preferFoot)
     local hand = getHandCash()
     local depositAmt = math.floor(hand - (State.ATMKeepHand or 0))
     if depositAmt <= 0 then return false end
@@ -2019,7 +2042,7 @@ local function depositAtNearestATM(checkCancel)
     State.Status = State.FishStatus
 
     local isUnderground = (State.DriveMode == "ใต้ดิน (มุดดินตรงๆ · Underground)")
-    local useCar = State.UseVehicle and (findOwnedVehicleItem() ~= nil or (hum and hum.SeatPart ~= nil))
+    local useCar = (not preferFoot) and State.UseVehicle and distXZ(hrp.Position, atmPos) > 100 and (findOwnedVehicleItem() ~= nil or (hum and hum.SeatPart ~= nil))
 
     if isUnderground and useCar then
         local underTarget = Vector3.new(atmPos.X, atmPos.Y - 16, atmPos.Z)
@@ -2054,7 +2077,9 @@ local function depositAtNearestATM(checkCancel)
         end
     end
 
-    local okMove = travelTo(atmPos, atmPos, 5.5, checkCancel, 110, false)
+    -- Walk/sprint directly to the nearest ATM (fast & never stuck waiting for vehicle cooldown during Jobs!)
+    pcall(markPassableDoors)
+    local okMove = moveToPos(atmPos, 5.5, checkCancel, 90)
     if not okMove then return false end
     task.wait(0.45)
     pcall(function() Net.get("transfer_funds", "hand", "bank", depositAmt) end)
@@ -2917,7 +2942,7 @@ trackThread(function()
                 if State.AutoSpinCar and findOwnedVehicleItem() == nil and (getHandCash() + getBankCash()) >= BIKE_CRATE_COST then
                     pcall(tryAutoSpinStarterVehicle, function() return not State.AutoWork end)
                 elseif State.AutoATM and getHandCash() >= State.ATMThreshold and (getHandCash() - State.ATMKeepHand) > 0 then
-                    pcall(depositAtNearestATM, function() return not State.AutoWork end)
+                    pcall(depositAtNearestATM, function() return not State.AutoWork end, true)
                 elseif LocalPlayer:GetAttribute("Job") ~= jobId then
                     if State.AutoApply then
                         pcall(ensureJob, jobId)
@@ -3038,6 +3063,7 @@ WorkBox:CreateDropdown({
 
 WorkBox:CreateToggle({ Name = "เริ่มทำงานอัตโนมัติ (Auto Work)", CurrentValue = false, Flag = "AutoWork", Callback = function(v) State.AutoWork = v end })
 WorkBox:CreateToggle({ Name = "สมัครงานให้อัตโนมัติ (Auto Apply)", CurrentValue = true, Flag = "AutoApply", Callback = function(v) State.AutoApply = v end })
+WorkBox:CreateToggle({ Name = "ฝากเงินเข้า ATM อัตโนมัติ (Auto ATM)", CurrentValue = false, Flag = "AutoATM_Work", Callback = function(v) State.AutoATM = v end })
 WorkBox:CreateToggle({ Name = "ย่างสเต็ก Perfect อัตโนมัติ (Auto Perfect)", CurrentValue = true, Flag = "AutoPerfectSteak", Callback = function(v) State.AutoPerfectSteak = v end })
 
 WorkBox:CreateDropdown({
