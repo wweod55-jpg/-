@@ -381,7 +381,7 @@ local function refreshDoorHighlights()
     for _, d in ipairs(map:GetDescendants()) do
         if d.Name == "DoorSystem" and d:IsA("Model") then
             local full = d:GetFullName()
-            if full:find("Quick11") or full:find("BurgerPlace") or full:find("SteakHouse") or full:find("HardwareStore") then
+            if full:find("Quick11") or full:find("BurgerPlace") or full:find("SteakHouse") or full:find("HardwareStore") or full:find("Prestige") or full:find("Dealer") then
                 local h = Instance.new("Highlight")
                 h.Name = "_SupportS_DoorHL"
                 h.Adornee = d
@@ -2201,15 +2201,15 @@ local function tryAutoSpinStarterVehicle(checkCancel)
     State.Status = State.FishStatus
     pcall(markPassableDoors)
 
-    -- Walk near Dealership so Car Crate & Dealership doors stream in
+    -- Walk near Dealership (stopDist=32 so it streams in immediately without circling the glass!)
     local opt, cratePos = findCarCrateBasicOption()
     local targetDest = cratePos or DEALERSHIP_POS
-    local okMove = moveToPos(targetDest, 18.0, checkCancel, 120)
+    local okMove = moveToPos(targetDest, 32.0, checkCancel, 120)
     if not okMove or (checkCancel and checkCancel()) then return false end
     pcall(markPassableDoors)
     task.wait(0.45)
 
-    -- 1. Try opening Basic ($500) Car Crate immediately from right here (no glass-rubbing!)
+    -- 1. Try opening Basic ($500) Car Crate immediately from right here
     opt, cratePos = findCarCrateBasicOption()
     local function tryOpenNow()
         if not opt then return false end
@@ -2232,29 +2232,32 @@ local function tryAutoSpinStarterVehicle(checkCancel)
 
     if tryOpenNow() then return true end
 
-    -- 2. If server requires standing inside Dealership, route explicitly through Dealership's DoorSystem first!
+    -- 2. Route explicitly through Dealership's Exterior DoorSystem (never picks a nearby house door!)
     if cratePos then
-        local bestDoor, bestD = nil, 130
+        local bestDoor, bestD = nil, 150
         local map = workspace:FindFirstChild("Map")
         if map then
             for _, d in ipairs(map:GetDescendants()) do
                 if d.Name == "DoorSystem" and d:IsA("Model") then
-                    local dp = d:GetPivot().Position
-                    local dist = distXZ(cratePos, dp)
-                    if dist < bestD and math.abs(dp.Y - cratePos.Y) < 12 then
-                        bestD = dist
-                        bestDoor = dp
+                    local full = d:GetFullName()
+                    if full:find("Exterior") and (full:find("Dealer") or full:find("Prestige") or distXZ(cratePos, d:GetPivot().Position) < 65) then
+                        local dp = d:GetPivot().Position
+                        local dist = distXZ(cratePos, dp)
+                        if dist < bestD and math.abs(dp.Y - cratePos.Y) < 12 then
+                            bestD = dist
+                            bestDoor = dp
+                        end
                     end
                 end
             end
         end
         if bestDoor then
-            -- Walk to the exterior side of Dealership's door first, then through the door to Car Crate!
             local outDir = Vector3.new(bestDoor.X - cratePos.X, 0, bestDoor.Z - cratePos.Z)
             if outDir.Magnitude > 0.1 then
                 outDir = outDir.Unit
-                moveToPos(bestDoor + outDir * 9, 5.0, checkCancel, 45)
-                moveToPos(bestDoor - outDir * 6, 4.5, checkCancel, 20)
+                moveToPos(bestDoor + outDir * 9, 5.0, checkCancel, 55)
+                moveToPos(bestDoor, 3.5, checkCancel, 18)
+                moveToPos(bestDoor - outDir * 7, 4.5, checkCancel, 20)
             end
         end
         moveToPos(cratePos, 7.0, checkCancel, 35)
