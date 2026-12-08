@@ -2201,38 +2201,66 @@ local function tryAutoSpinStarterVehicle(checkCancel)
     State.Status = State.FishStatus
     pcall(markPassableDoors)
 
-    -- Walk to Dealership (streams in Car Crate & Dealership doors if not yet loaded)
+    -- Walk near Dealership so Car Crate & Dealership doors stream in
     local opt, cratePos = findCarCrateBasicOption()
     local targetDest = cratePos or DEALERSHIP_POS
-    local okMove = moveToPos(targetDest, 14.0, checkCancel, 120)
+    local okMove = moveToPos(targetDest, 18.0, checkCancel, 120)
     if not okMove or (checkCancel and checkCancel()) then return false end
-    -- Now that Dealership is streamed in, mark its DoorSystem passable immediately before walking inside!
     pcall(markPassableDoors)
     task.wait(0.45)
 
-    -- Re-scan Car Crate now that Dealership is streamed in, and walk cleanly inside to it
+    -- 1. Try opening Basic ($500) Car Crate immediately from right here (no glass-rubbing!)
     opt, cratePos = findCarCrateBasicOption()
-    if cratePos then
-        local _, hrpNow = getChar()
-        if hrpNow and distXZ(hrpNow.Position, cratePos) > 8 then
-            moveToPos(cratePos, 7.0, checkCancel, 35)
-            task.wait(0.35)
+    local function tryOpenNow()
+        if not opt then return false end
+        State.FishStatus = "กำลังสุ่มกล่องรถ Basic ($500) 1 รอบ..."
+        local okRes, res = pcall(function() return Net.get("open_crate", opt, "cash") end)
+        if okRes and res then
+            local t0 = os.clock()
+            while not cleanedUp and os.clock() - t0 < 9.0 do
+                if findOwnedVehicleItem() ~= nil then
+                    State.FishStatus = "สุ่มได้รถแล้ว! พร้อมเบิกขับทันที"
+                    notify("Auto Spin Car", "สุ่มได้รถแล้ว! จะไม่สุ่มซ้ำอีก", 3.5)
+                    task.wait(0.8)
+                    return true
+                end
+                task.wait(0.35)
+            end
         end
+        return findOwnedVehicleItem() ~= nil
     end
 
-    if opt then
-        State.FishStatus = "กำลังสุ่มกล่องรถ Basic ($500) 1 รอบ..."
-        pcall(function() Net.get("open_crate", opt, "cash") end)
-        local t0 = os.clock()
-        while not cleanedUp and os.clock() - t0 < 9.0 do
-            if findOwnedVehicleItem() ~= nil then
-                State.FishStatus = "สุ่มได้รถแล้ว! พร้อมเบิกขับทันที"
-                notify("Auto Spin Car", "สุ่มได้รถแล้ว! จะไม่สุ่มซ้ำอีก", 3.5)
-                task.wait(0.8)
-                return true
+    if tryOpenNow() then return true end
+
+    -- 2. If server requires standing inside Dealership, route explicitly through Dealership's DoorSystem first!
+    if cratePos then
+        local bestDoor, bestD = nil, 130
+        local map = workspace:FindFirstChild("Map")
+        if map then
+            for _, d in ipairs(map:GetDescendants()) do
+                if d.Name == "DoorSystem" and d:IsA("Model") then
+                    local dp = d:GetPivot().Position
+                    local dist = distXZ(cratePos, dp)
+                    if dist < bestD and math.abs(dp.Y - cratePos.Y) < 12 then
+                        bestD = dist
+                        bestDoor = dp
+                    end
+                end
             end
-            task.wait(0.35)
         end
+        if bestDoor then
+            -- Walk to the exterior side of Dealership's door first, then through the door to Car Crate!
+            local outDir = Vector3.new(bestDoor.X - cratePos.X, 0, bestDoor.Z - cratePos.Z)
+            if outDir.Magnitude > 0.1 then
+                outDir = outDir.Unit
+                moveToPos(bestDoor + outDir * 9, 5.0, checkCancel, 45)
+                moveToPos(bestDoor - outDir * 6, 4.5, checkCancel, 20)
+            end
+        end
+        moveToPos(cratePos, 7.0, checkCancel, 35)
+        task.wait(0.35)
+        opt = findCarCrateBasicOption()
+        if tryOpenNow() then return true end
     end
     return false
 end
