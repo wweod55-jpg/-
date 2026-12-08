@@ -2131,20 +2131,24 @@ local function depositAtNearestATM(checkCancel, preferFoot)
     return true
 end
 
---// AUTO SPIN STARTER VEHICLE ONCE (if player owns NO car/bike yet & has >= $1,100)
-local BIKE_CRATE_POS = Vector3.new(235, 254, -253)
-local BIKE_CRATE_COST = 1100
+--// AUTO SPIN STARTER CAR CRATE ONCE (if player owns NO car/bike yet & has >= $500 at Dealership Car Cases!)
+local CollectionService = game:GetService("CollectionService")
+local DEALERSHIP_POS = Vector3.new(105, 255, 496)
+local CAR_CRATE_COST = 500
 local lastCarSpinT = 0
 
-local function findBikeCrateBasicOption()
-    local map = workspace:FindFirstChild("Map")
-    local tiles = map and map:FindFirstChild("Tiles")
-    local bpTile = tiles and tiles:FindFirstChild("BurgerPlaceTile")
-    local shop = bpTile and bpTile:FindFirstChild("UrbanCyclesAndSkates")
-    local crates = shop and shop:FindFirstChild("Interior") and shop.Interior:FindFirstChild("Crates")
-    local bikeCrate = crates and crates:FindFirstChild("Bike Crate")
-    local opts = bikeCrate and bikeCrate:FindFirstChild("CrateOptions")
-    return opts and opts:FindFirstChild("Basic") or nil
+local function findCarCrateBasicOption()
+    for _, inst in ipairs(CollectionService:GetTagged("Crate")) do
+        local full = inst:GetFullName()
+        if inst:GetAttribute("CrateSettings") == "Cars" and not full:find("HighEndHouse") then
+            local opts = inst:FindFirstChild("CrateOptions")
+            local basic = opts and opts:FindFirstChild("Basic")
+            if basic then
+                return basic, getPos(inst)
+            end
+        end
+    end
+    return nil, nil
 end
 
 local function tryAutoSpinStarterVehicle(checkCancel)
@@ -2154,30 +2158,38 @@ local function tryAutoSpinStarterVehicle(checkCancel)
     if os.clock() - lastCarSpinT < 25 then return false end
 
     local totalCash = getHandCash() + getBankCash()
-    if totalCash < BIKE_CRATE_COST then return false end
+    if totalCash < CAR_CRATE_COST then return false end
 
-    -- Withdraw shortfall from ATM if hand cash < $1,100
-    if getHandCash() < BIKE_CRATE_COST then
-        local shortfall = math.ceil(BIKE_CRATE_COST - getHandCash())
+    -- Withdraw shortfall from ATM if hand cash < $500
+    if getHandCash() < CAR_CRATE_COST then
+        local shortfall = math.ceil(CAR_CRATE_COST - getHandCash())
         withdrawFromNearestATM(shortfall, checkCancel)
         if checkCancel and checkCancel() then return false end
     end
-    if getHandCash() < BIKE_CRATE_COST then return false end
+    if getHandCash() < CAR_CRATE_COST then return false end
 
     lastCarSpinT = os.clock()
-    State.FishStatus = "ยังไม่มีรถ & เงินพอ → กำลังไปสุ่มกล่องรถ 1 รอบ ($1,100)..."
+    State.FishStatus = "ยังไม่มีรถ & เงินพอ → กำลังไปสุ่มกล่องรถ 1 รอบ ($500)..."
     State.Status = State.FishStatus
     pcall(markPassableDoors)
 
-    local okMove = moveToPos(BIKE_CRATE_POS, 7.0, checkCancel, 110)
+    -- Walk to Dealership (streams in Car Crate if not yet loaded)
+    local opt, cratePos = findCarCrateBasicOption()
+    local targetDest = cratePos or DEALERSHIP_POS
+    local okMove = moveToPos(targetDest, 8.0, checkCancel, 120)
     if not okMove or (checkCancel and checkCancel()) then return false end
     task.wait(0.5)
 
-    local opt = findBikeCrateBasicOption()
+    -- Re-scan Car Crate now that Dealership is streamed in, and walk right up to it
+    opt, cratePos = findCarCrateBasicOption()
+    if cratePos and distXZ((getChar() and LocalPlayer.Character.HumanoidRootPart.Position) or cratePos, cratePos) > 9 then
+        moveToPos(cratePos, 7.0, checkCancel, 30)
+        task.wait(0.35)
+    end
+
     if opt then
-        State.FishStatus = "กำลังสุ่มกล่องรถ 1 รอบ..."
+        State.FishStatus = "กำลังสุ่มกล่องรถ Basic ($500) 1 รอบ..."
         pcall(function() Net.get("open_crate", opt, "cash") end)
-        -- Wait up to 9s for crate spin to grant vehicle into Data
         local t0 = os.clock()
         while not cleanedUp and os.clock() - t0 < 9.0 do
             if findOwnedVehicleItem() ~= nil then
@@ -2605,8 +2617,8 @@ local function doAutoFishStep()
 
     local spot = resolveFishingSpot()
 
-    -- 1b. If player owns NO vehicle yet & has >= $1,100 -> spin Bike/ATV Crate ONCE, never spin again!
-    if State.AutoSpinCar and findOwnedVehicleItem() == nil and (getHandCash() + getBankCash()) >= BIKE_CRATE_COST then
+    -- 1b. If player owns NO vehicle yet & has >= $500 -> spin Dealership Car Crate Basic ONCE, never spin again!
+    if State.AutoSpinCar and findOwnedVehicleItem() == nil and (getHandCash() + getBankCash()) >= CAR_CRATE_COST then
         tryAutoSpinStarterVehicle(function() return not State.AutoFish end)
         return
     end
@@ -2983,7 +2995,7 @@ trackThread(function()
         if State.AutoWork then
             local jobId = JobMap[State.SelectedJob]
             if jobId then
-                if State.AutoSpinCar and findOwnedVehicleItem() == nil and (getHandCash() + getBankCash()) >= BIKE_CRATE_COST then
+                if State.AutoSpinCar and findOwnedVehicleItem() == nil and (getHandCash() + getBankCash()) >= CAR_CRATE_COST then
                     pcall(tryAutoSpinStarterVehicle, function() return not State.AutoWork end)
                 elseif State.AutoATM and getHandCash() >= State.ATMThreshold and getEffectiveATMDepositAmt() > 0 then
                     pcall(depositAtNearestATM, function() return not State.AutoWork end, true)
@@ -3195,7 +3207,7 @@ FishBox:CreateToggle({
 FishBox:CreateToggle({ Name = "อัปเกรดเบ็ด & เหยื่อดีสุดตามเลเวล (Auto Upgrade)", CurrentValue = true, Flag = "AutoUpgradeGear", Callback = function(v) State.AutoUpgradeGear = v end })
 
 FishBox:CreateToggle({ Name = "ใช้รถมุดใต้ดินอัตโนมัติ (Auto Underground Drive)", CurrentValue = true, Flag = "UseVehicle", Callback = function(v) State.UseVehicle = v end })
-FishBox:CreateToggle({ Name = "สุ่มรถ 1 รอบถ้ายังไม่มีรถ ($1,100)", CurrentValue = true, Flag = "AutoSpinCar", Callback = function(v) State.AutoSpinCar = v end })
+FishBox:CreateToggle({ Name = "สุ่มรถ 1 รอบถ้ายังไม่มีรถ ($500)", CurrentValue = true, Flag = "AutoSpinCar", Callback = function(v) State.AutoSpinCar = v end })
 FishBox:CreateToggle({ Name = "ตกปลาใต้ดินบนรถ (Underground Fish)", CurrentValue = true, Flag = "FloatVehicleFish", Callback = function(v) State.FloatVehicleFish = v if not v then task.spawn(function() rescueToSurface(resolveFishingSpot().stand) end) end end })
 FishBox:CreateSlider({
     Name = "ความเร็วลอยรถ (ช้าลง = ไม่ตกรถ)",
