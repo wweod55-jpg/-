@@ -171,8 +171,8 @@ local State = {
 
     -- Auto ATM Deposit
     AutoATM = false,
-    ATMThreshold = 1000,
-    ATMKeepHand = 500,
+    ATMThreshold = 500,
+    ATMKeepHand = 0,
 
     -- Player ESP
     ESPEnabled = false,
@@ -609,6 +609,7 @@ local function moveToStage(targetPos, stopDist, checkCancel, deadline)
         end
 
         local hasPath = false
+        local wantJump = false
         local subGoal = targetPos
         if waypoints and waypoints[wpIdx] then
             local wp = waypoints[wpIdx]
@@ -620,7 +621,7 @@ local function moveToStage(targetPos, stopDist, checkCancel, deadline)
                 subGoal = wp.Position
                 hasPath = true
                 if wp.Action == Enum.PathWaypointAction.Jump then
-                    hum.Jump = true
+                    wantJump = true
                 end
             end
         end
@@ -634,6 +635,28 @@ local function moveToStage(targetPos, stopDist, checkCancel, deadline)
         local toGoal = Vector3.new(subGoal.X - curPos.X, 0, subGoal.Z - curPos.Z)
         if toGoal.Magnitude > 0.05 then toGoal = toGoal.Unit else toGoal = Vector3.new(0, 0, -1) end
 
+        -- Real-time low fence detector (works on Mobile Delta & PC!): low ray hits fence + high ray clear -> hop right over!
+        local fenceParams = RaycastParams.new()
+        fenceParams.FilterType = Enum.RaycastFilterType.Exclude
+        fenceParams.FilterDescendantsInstances = { c, debugFolder, pathLineFolder }
+        fenceParams.RespectCanCollide = true
+        local lowHit  = workspace:Raycast(curPos + Vector3.new(0, -0.8, 0), toGoal * 3.8, fenceParams)
+        local highHit = workspace:Raycast(curPos + Vector3.new(0, 3.6, 0), toGoal * 4.2, fenceParams)
+        local isLowFence = (lowHit ~= nil) and (highHit == nil)
+
+        local function hopOverFence()
+            pcall(function()
+                hum.Jump = true
+                hum:ChangeState(Enum.HumanoidStateType.Jumping)
+                hrp.AssemblyLinearVelocity = Vector3.new(toGoal.X * 22, 46, toGoal.Z * 22)
+                hum:MoveTo(curPos + toGoal * 8)
+            end)
+        end
+
+        if (wantJump or isLowFence) and hum.FloorMaterial ~= Enum.Material.Air then
+            hopOverFence()
+        end
+
         local bestDir, minFront, bestClear = toGoal, 14, 1
         if not hasPath or State.ShowRays then
             bestDir, minFront, bestClear = dynamicFootScan(c, hrp, toGoal, math.max(subDist, 6))
@@ -644,25 +667,37 @@ local function moveToStage(targetPos, stopDist, checkCancel, deadline)
             stuckT = now
         end
 
-        if now - stuckT > 1.35 then
-            waypoints = nil
-            lastPathT = 0
-            hum.Jump = true
-            local side = Vector3.new(-toGoal.Z * stuckSide, 0, toGoal.X * stuckSide)
-            stuckSide = -stuckSide
-            hum:MoveTo(curPos + side * 5.5)
-            task.wait(0.30)
+        if now - stuckT > 1.1 then
+            if isLowFence or highHit == nil then
+                -- Jump straight over the fence instead of sidestepping into it!
+                hopOverFence()
+                task.wait(0.32)
+            else
+                -- Solid tall wall -> recompute path & sidestep
+                waypoints = nil
+                lastPathT = 0
+                hum.Jump = true
+                local side = Vector3.new(-toGoal.Z * stuckSide, 0, toGoal.X * stuckSide)
+                stuckSide = -stuckSide
+                hum:MoveTo(curPos + side * 5.5)
+                task.wait(0.30)
+            end
             stuckT = os.clock()
             lastPos = hrp.Position
         elseif hasPath then
             hum:MoveTo(subGoal)
         else
             if minFront < 1.8 and bestClear < 0.30 then
-                hum.Jump = true
-                local side = Vector3.new(-toGoal.Z * stuckSide, 0, toGoal.X * stuckSide)
-                stuckSide = -stuckSide
-                hum:MoveTo(curPos + side * 5.5)
-                task.wait(0.28)
+                if isLowFence then
+                    hopOverFence()
+                    task.wait(0.30)
+                else
+                    hum.Jump = true
+                    local side = Vector3.new(-toGoal.Z * stuckSide, 0, toGoal.X * stuckSide)
+                    stuckSide = -stuckSide
+                    hum:MoveTo(curPos + side * 5.5)
+                    task.wait(0.28)
+                end
             else
                 local step = math.min(math.max(subDist, 4), 10)
                 hum:MoveTo(curPos + bestDir * step)
@@ -2027,9 +2062,18 @@ withdrawFromNearestATM = function(amount, checkCancel)
     return true
 end
 
-local function depositAtNearestATM(checkCancel, preferFoot)
+local function getEffectiveATMDepositAmt()
     local hand = getHandCash()
-    local depositAmt = math.floor(hand - (State.ATMKeepHand or 0))
+    local keep = State.ATMKeepHand or 0
+    -- If user set ATMThreshold <= ATMKeepHand (e.g. threshold=300, keep=500), don't silently block deposit!
+    if keep >= (State.ATMThreshold or 100) then
+        keep = 0
+    end
+    return math.floor(hand - keep)
+end
+
+local function depositAtNearestATM(checkCancel, preferFoot)
+    local depositAmt = getEffectiveATMDepositAmt()
     if depositAmt <= 0 then return false end
     if os.clock() - lastATMDepositT < 8 then return false end
     lastATMDepositT = os.clock()
@@ -2682,7 +2726,7 @@ local function doAutoFishStep()
         end
 
         -- Step 4C: RIGHT AFTER buying bait (ATM is right next to Hardware Store!), deposit cash if AutoATM is ON!
-        if not cleanedUp and State.AutoFish and State.AutoATM and getHandCash() >= State.ATMThreshold and (getHandCash() - State.ATMKeepHand) > 0 then
+        if not cleanedUp and State.AutoFish and State.AutoATM and getHandCash() >= State.ATMThreshold and getEffectiveATMDepositAmt() > 0 then
             depositAtNearestATM(function() return not State.AutoFish end)
         end
         return
@@ -2941,7 +2985,7 @@ trackThread(function()
             if jobId then
                 if State.AutoSpinCar and findOwnedVehicleItem() == nil and (getHandCash() + getBankCash()) >= BIKE_CRATE_COST then
                     pcall(tryAutoSpinStarterVehicle, function() return not State.AutoWork end)
-                elseif State.AutoATM and getHandCash() >= State.ATMThreshold and (getHandCash() - State.ATMKeepHand) > 0 then
+                elseif State.AutoATM and getHandCash() >= State.ATMThreshold and getEffectiveATMDepositAmt() > 0 then
                     pcall(depositAtNearestATM, function() return not State.AutoWork end, true)
                 elseif LocalPlayer:GetAttribute("Job") ~= jobId then
                     if State.AutoApply then
@@ -2994,14 +3038,14 @@ trackThread(function()
             local pg = LocalPlayer:FindFirstChild("PlayerGui")
             local ds = pg and pg:FindFirstChild("DeathScreen")
             local dsOpen = ds and ds.Enabled == true
-            if isDead or dsOpen then
+            if isDead then
                 hoverVehModel = nil
                 hoverVehCF = nil
                 setUnderSafetyFloor(nil)
                 local btn = ds and ds:FindFirstChild("RespawnButton", true)
                 local lbl = btn and btn:FindFirstChildWhichIsA("TextLabel", true)
                 local txt = lbl and tostring(lbl.Text) or ""
-                if (txt == "Respawn" or (dsOpen and not txt:find("%("))) and os.clock() - lastReqT > 1.5 then
+                if (txt == "Respawn" or (dsOpen and txt ~= "" and not txt:find("%("))) and os.clock() - lastReqT > 1.5 then
                     lastReqT = os.clock()
                     State.FishStatus = "ตาย → กำลังกดเกิดใหม่อัตโนมัติ..."
                     State.Status = State.FishStatus
@@ -3063,7 +3107,6 @@ WorkBox:CreateDropdown({
 
 WorkBox:CreateToggle({ Name = "เริ่มทำงานอัตโนมัติ (Auto Work)", CurrentValue = false, Flag = "AutoWork", Callback = function(v) State.AutoWork = v end })
 WorkBox:CreateToggle({ Name = "สมัครงานให้อัตโนมัติ (Auto Apply)", CurrentValue = true, Flag = "AutoApply", Callback = function(v) State.AutoApply = v end })
-WorkBox:CreateToggle({ Name = "ฝากเงินเข้า ATM อัตโนมัติ (Auto ATM)", CurrentValue = false, Flag = "AutoATM_Work", Callback = function(v) State.AutoATM = v end })
 WorkBox:CreateToggle({ Name = "ย่างสเต็ก Perfect อัตโนมัติ (Auto Perfect)", CurrentValue = true, Flag = "AutoPerfectSteak", Callback = function(v) State.AutoPerfectSteak = v end })
 
 WorkBox:CreateDropdown({
@@ -3215,7 +3258,7 @@ FishStatBox:CreateSlider({
     Name = "ฝากเมื่อเงินมือถึง ($)",
     Range = { 100, 50000 },
     Increment = 100,
-    CurrentValue = 1000,
+    CurrentValue = 500,
     Suffix = " $",
     Flag = "ATMThreshold",
     Callback = function(v) State.ATMThreshold = v end,
@@ -3224,7 +3267,7 @@ FishStatBox:CreateSlider({
     Name = "เหลือเงินติดมือไว้ซื้อเหยื่อ ($)",
     Range = { 0, 5000 },
     Increment = 100,
-    CurrentValue = 500,
+    CurrentValue = 0,
     Suffix = " $",
     Flag = "ATMKeepHand",
     Callback = function(v) State.ATMKeepHand = v end,
