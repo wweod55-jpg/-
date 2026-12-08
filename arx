@@ -411,16 +411,16 @@ local ShopZones = {
     shelf_stocker = {
         center  = Vector3.new(145, 255, 190),
         radius  = 42,
-        outside = Vector3.new(130, 255, 152),
-        door    = Vector3.new(130, 255, 160),
-        inside  = Vector3.new(130, 255, 168),
+        outside = Vector3.new(136, 255, 152),
+        door    = Vector3.new(136, 255, 160),
+        inside  = Vector3.new(136, 255, 168),
     },
     steakhouse_cook = {
         center  = Vector3.new(-255, 255, 365),
         radius  = 55,
-        outside = Vector3.new(-274, 255, 424),
-        door    = Vector3.new(-274, 255, 416),
-        inside  = Vector3.new(-274, 255, 408),
+        outside = Vector3.new(-267, 255, 424),
+        door    = Vector3.new(-267, 255, 416),
+        inside  = Vector3.new(-267, 255, 408),
     },
     hardware_store = {
         center  = Vector3.new(-136, 255, 154),
@@ -464,18 +464,20 @@ local function buildDoorRoute(curPos, targetPos)
     local stages = {}
     -- 1. Exit current building cleanly through its front door
     if startZ then
+        local useDirect = (startId == "dealership")
         if distXZ(curPos, startZ.outside) > distXZ(startZ.inside, startZ.outside) then
             table.insert(stages, { pos = startZ.inside, stop = 4.0 })
         end
-        table.insert(stages, { pos = startZ.door, stop = 3.2, direct = true })
-        table.insert(stages, { pos = startZ.outside, stop = 4.5, direct = true })
+        table.insert(stages, { pos = startZ.door, stop = 3.2, direct = useDirect })
+        table.insert(stages, { pos = startZ.outside, stop = 4.5, direct = useDirect })
     end
 
-    -- 2. Approach target building's front door along streets, then walk STRAIGHT through push-door inside!
+    -- 2. Approach target building's front door along streets, then walk cleanly inside
     if endZ then
+        local useDirect = (endId == "dealership")
         table.insert(stages, { pos = endZ.outside, stop = 4.5 })
-        table.insert(stages, { pos = endZ.door, stop = 3.2, direct = true })
-        table.insert(stages, { pos = endZ.inside, stop = 4.5, direct = true })
+        table.insert(stages, { pos = endZ.door, stop = 3.2, direct = useDirect })
+        table.insert(stages, { pos = endZ.inside, stop = 4.5, direct = useDirect })
     end
 
     table.insert(stages, { pos = targetPos, stop = nil })
@@ -813,8 +815,8 @@ local function ensureJob(jobId)
 
     State.Status = "กำลังไปสมัครงาน " .. tostring(jobId) .. "..."
     pcall(markPassableDoors)
-    local z = ShopZones[jobId]
-    local okMove = travelTo(pos, z and z.outside or pos, 6, function() return not State.AutoWork end, 110)
+    -- Auto Work ALWAYS runs on foot (never summons/waits for vehicle; vehicle is for Auto Fishing only!)
+    local okMove = moveToPos(pos, 6, function() return not State.AutoWork end, 110)
     if not okMove then return false end
     task.wait(0.3)
     pcall(function() Net.send("apply_for_job", beacon) end)
