@@ -2237,35 +2237,11 @@ local function tryAutoSpinStarterVehicle(checkCancel)
 
     if tryOpenNow() then return true end
 
-    -- 2. Route explicitly through Dealership's Exterior DoorSystem (never picks a nearby house door!)
+    -- 2. Let PathfindingService route cleanly through Dealership's PassThrough DoorSystem straight into the red circle (TouchPart)!
     if cratePos then
-        local bestDoor, bestD = nil, 150
-        local map = workspace:FindFirstChild("Map")
-        if map then
-            for _, d in ipairs(map:GetDescendants()) do
-                if d.Name == "DoorSystem" and d:IsA("Model") then
-                    local full = d:GetFullName()
-                    if full:find("Exterior") and (full:find("Dealer") or full:find("Prestige") or distXZ(cratePos, d:GetPivot().Position) < 65) then
-                        local dp = d:GetPivot().Position
-                        local dist = distXZ(cratePos, dp)
-                        if dist < bestD and math.abs(dp.Y - cratePos.Y) < 12 then
-                            bestD = dist
-                            bestDoor = dp
-                        end
-                    end
-                end
-            end
-        end
-        if bestDoor then
-            local outDir = Vector3.new(bestDoor.X - cratePos.X, 0, bestDoor.Z - cratePos.Z)
-            if outDir.Magnitude > 0.1 then
-                outDir = outDir.Unit
-                moveToPos(bestDoor + outDir * 9, 5.0, checkCancel, 55)
-                moveToPos(bestDoor, 3.5, checkCancel, 18)
-                moveToPos(bestDoor - outDir * 7, 4.5, checkCancel, 20)
-            end
-        end
-        moveToPos(cratePos, 2.0, checkCancel, 35)
+        pcall(markPassableDoors)
+        task.wait(0.35)
+        moveToPos(cratePos, 2.0, checkCancel, 65)
         task.wait(0.45)
         local _, _, crateModel = findCarCrateBasicOption()
         local tp = crateModel and (crateModel:FindFirstChild("TouchPart", true) or crateModel:FindFirstChild("Beacon", true))
