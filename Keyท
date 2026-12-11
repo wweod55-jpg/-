@@ -1,0 +1,559 @@
+-- ===== ไฟล์ที่ 2: UI + ระบบคีย์ (เอาไป OBF) =====
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local MarketplaceService = game:GetService("MarketplaceService")
+local HttpService = game:GetService("HttpService")
+local RbxAnalyticsService = game:GetService("RbxAnalyticsService")
+local LP = Players.LocalPlayer
+
+-- ===== ตั้งค่า =====
+local SCRIPT_NAME  = "Support S"
+local LOGO_TEXT    = "S"
+local LOADER_URL   = "https://support-s-hub.vercel.app/api/loader"
+local GET_KEY_LINK = "https://link-hub.net/10749154/cMC7I5fnAeMg"
+local DISCORD_LINK = "https://discord.gg/r2wDNrbxk"
+local SAVE_FILE    = "support_s_key.txt"
+local FONT         = Enum.Font.GothamMedium
+
+-- ===== ดึง HWID เครื่อง =====
+local function getHWID()
+	local hwid = nil
+	pcall(function()
+		if typeof(gethwid) == "function" then
+			hwid = tostring(gethwid())
+		end
+	end)
+	if not hwid or hwid == "" then
+		pcall(function()
+			hwid = tostring(RbxAnalyticsService:GetClientId())
+		end)
+	end
+	return hwid or tostring(LP.UserId)
+end
+
+-- ===== HTTP Request Helper =====
+local function postJson(url, payload)
+	local req = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
+	if not req then
+		return nil, "Executor does not support HTTP requests"
+	end
+
+	local ok, res = pcall(function()
+		return req({
+			Url = url,
+			Method = "POST",
+			Headers = {
+				["Content-Type"] = "application/json",
+			},
+			Body = HttpService:JSONEncode(payload),
+		})
+	end)
+
+	if not ok or type(res) ~= "table" then
+		return nil, "Connection failed"
+	end
+
+	local bodyStr = res.Body or res.body or ""
+	local decoded = nil
+	pcall(function()
+		decoded = HttpService:JSONDecode(bodyStr)
+	end)
+
+	if type(decoded) ~= "table" then
+		return nil, "Invalid server response"
+	end
+
+	return decoded, nil
+end
+
+-- ===== ชื่อเกม (แสดงผลอย่างเดียว) =====
+local gameName = ""
+pcall(function()
+	gameName = MarketplaceService:GetProductInfo(game.PlaceId).Name or ""
+end)
+if gameName == "" then gameName = game.Name or "" end
+
+-- ===== แมพ: รับมาจากไฟล์ที่ 1 (loader) =====
+local function findMap()
+	return getgenv().SUPPORT_MAP
+end
+
+local currentMap = findMap()
+
+-- ===== สี =====
+local C = {
+	bg     = Color3.fromRGB(20, 16, 20),
+	panel  = Color3.fromRGB(24, 19, 24),
+	card   = Color3.fromRGB(28, 22, 28),
+	stroke = Color3.fromRGB(40, 32, 41),
+	text   = Color3.fromRGB(233, 229, 234),
+	muted  = Color3.fromRGB(125, 115, 126),
+	accent = Color3.fromRGB(235, 199, 246),
+	dark   = Color3.fromRGB(24, 18, 26),
+	warn   = Color3.fromRGB(240, 176, 108),
+	ok     = Color3.fromRGB(130, 220, 160),
+	bad    = Color3.fromRGB(240, 120, 120),
+}
+
+-- ===== ตัวช่วย =====
+local function new(class, props, parent)
+	local inst = Instance.new(class)
+	for k, v in pairs(props or {}) do inst[k] = v end
+	if parent then inst.Parent = parent end
+	return inst
+end
+
+local function corner(parent, r) return new("UICorner", {CornerRadius = UDim.new(0, r or 8)}, parent) end
+local function stroke(parent, color, tr) return new("UIStroke", {Color = color or C.stroke, Transparency = tr or 0}, parent) end
+
+local function label(parent, text, x, y, w, h, size, color, align)
+	return new("TextLabel", {
+		Position = UDim2.new(0, x, 0, y), Size = UDim2.new(0, w, 0, h),
+		BackgroundTransparency = 1, Text = text, TextColor3 = color or C.text,
+		TextSize = size or 12, Font = FONT,
+		TextXAlignment = align or Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	}, parent)
+end
+
+local function icon(parent, x, y, rx, ry, color)
+	local f = new("Frame", {Position = UDim2.new(0, x, 0, y), Size = UDim2.new(0, 16, 0, 16), BackgroundTransparency = 1}, parent)
+	new("ImageLabel", {
+		Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
+		Image = "rbxassetid://122605056588923", ImageColor3 = color,
+		ImageRectOffset = Vector2.new(rx, ry), ImageRectSize = Vector2.new(24, 24),
+	}, f)
+	return f
+end
+
+local function glow(parent, x, y, w, h, tr, rot)
+	local g = new("ImageLabel", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, x, 0, y),
+		Size = UDim2.new(0, w, 0, h), BackgroundTransparency = 1,
+		Image = "rbxassetid://8992230677", ImageColor3 = Color3.fromRGB(226, 218, 230),
+		ImageTransparency = tr,
+	}, parent)
+	new("UIGradient", {
+		Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(235, 199, 246)),
+		Rotation = rot,
+	}, g)
+end
+
+local function tween(obj, t, props)
+	TweenService:Create(obj, TweenInfo.new(t), props):Play()
+end
+
+local function hover(btn, normal, over)
+	btn.MouseEnter:Connect(function() tween(btn, 0.12, {BackgroundColor3 = over}) end)
+	btn.MouseLeave:Connect(function() tween(btn, 0.12, {BackgroundColor3 = normal}) end)
+end
+
+-- ===== หาที่วาง GUI =====
+local targets = {}
+if typeof(gethui) == "function" then
+	local ok, h = pcall(gethui)
+	if ok and h then table.insert(targets, h) end
+end
+pcall(function() table.insert(targets, game:GetService("CoreGui")) end)
+table.insert(targets, LP:WaitForChild("PlayerGui"))
+
+for _, p in ipairs(targets) do
+	pcall(function()
+		local old = p:FindFirstChild("supportskey")
+		if old then old:Destroy() end
+	end)
+end
+
+-- ===== สร้าง UI =====
+local gui = new("ScreenGui", {
+	Name = "supportskey", IgnoreGuiInset = true, ResetOnSpawn = false,
+	DisplayOrder = 999, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+})
+
+local root = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0),
+	Size = UDim2.new(0, 600, 0, 340), BackgroundTransparency = 1,
+}, gui)
+new("UIScale", {}, root)
+
+new("ImageLabel", {
+	Position = UDim2.new(0, -25, 0, -25), Size = UDim2.new(1, 50, 1, 50),
+	BackgroundTransparency = 1, Image = "rbxassetid://6014261993",
+	ImageColor3 = Color3.new(0, 0, 0), ImageTransparency = 0.6,
+	ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(49, 49, 450, 450),
+}, root)
+
+local canvas = new("CanvasGroup", {
+	Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = C.bg, BorderSizePixel = 0,
+}, root)
+corner(canvas, 10)
+
+glow(canvas, 300, 348, 500, 180, 0.86, 270)
+glow(canvas, -10, 330, 130, 60, 0.75, 90)
+glow(canvas, 586, 10, 520, 240, 0.92, 90)
+glow(canvas, 6, -6, 90, 180, 0.78, 90)
+
+-- ===== ฝั่งซ้าย =====
+local left = new("Frame", {Size = UDim2.new(0, 356, 0, 340), BackgroundTransparency = 1}, canvas)
+
+local badge = new("Frame", {
+	Position = UDim2.new(0, 26, 0, 22), Size = UDim2.new(0, 46, 0, 46),
+	BackgroundColor3 = Color3.fromRGB(44, 30, 56), BorderSizePixel = 0,
+}, left)
+corner(badge, 12)
+new("UIGradient", {
+	Color = ColorSequence.new(Color3.fromRGB(70, 40, 100), Color3.fromRGB(28, 20, 36)),
+	Rotation = 45,
+}, badge)
+stroke(badge, C.accent, 0.35)
+local badgeText = new("TextLabel", {
+	Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
+	Text = LOGO_TEXT, TextSize = 30, Font = Enum.Font.GothamBlack,
+	TextColor3 = Color3.fromRGB(255, 255, 255),
+}, badge)
+new("UIGradient", {
+	Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(200, 140, 255)),
+	Rotation = 90,
+}, badgeText)
+new("UIStroke", {Color = Color3.fromRGB(150, 80, 230), Transparency = 0.5, Thickness = 1.5}, badgeText)
+
+label(left, SCRIPT_NAME, 82, 28, 200, 24, 22, C.text)
+label(left, "Key system", 82, 52, 200, 14, 12, C.muted)
+label(left, "License key", 28, 100, 200, 14, 11, C.muted)
+
+local inputBox = new("Frame", {
+	Position = UDim2.new(0, 28, 0, 120), Size = UDim2.new(0, 300, 0, 40),
+	BackgroundColor3 = C.panel, BorderSizePixel = 0,
+}, left)
+corner(inputBox)
+local inputStroke = stroke(inputBox)
+icon(inputBox, 13, 12, 975, 50, C.muted)
+
+local keyBox = new("TextBox", {
+	Position = UDim2.new(0, 40, 0, 0), Size = UDim2.new(1, -52, 1, 0),
+	BackgroundTransparency = 1, Text = "", PlaceholderText = "PSH-XXXXXX-XXXXXX-XXXXXX",
+	PlaceholderColor3 = C.muted, TextColor3 = C.text, TextSize = 13, Font = FONT,
+	TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false,
+	ClipsDescendants = true,
+}, inputBox)
+
+local statusLabel = label(left, "", 28, 232, 300, 32, 12, C.muted)
+statusLabel.TextWrapped = true
+statusLabel.TextYAlignment = Enum.TextYAlignment.Top
+statusLabel.TextTruncate = Enum.TextTruncate.None
+label(left, "Your key is saved, you only enter it once", 28, 296, 300, 14, 11, C.muted)
+
+local function makeButton(parent, text, x, y, w, h, bg, bgTr, txtColor, strokeColor, strokeTr, iconPos, iconColor)
+	local b = new("TextButton", {
+		Position = UDim2.new(0, x, 0, y), Size = UDim2.new(0, w, 0, h),
+		BackgroundColor3 = bg, BackgroundTransparency = bgTr or 0,
+		Text = text, TextColor3 = txtColor, TextSize = 13, Font = FONT,
+		AutoButtonColor = false,
+	}, parent)
+	corner(b)
+	stroke(b, strokeColor, strokeTr)
+	new("UIPadding", {PaddingLeft = UDim.new(0, 24)}, b)
+	icon(b, -12, 11, iconPos.x, iconPos.y, iconColor)
+	return b
+end
+
+local submit = makeButton(left, "Submit", 28, 176, 144, 38, C.accent, 0.12, C.dark, C.accent, 0.4, {x = 200, y = 100}, C.dark)
+local getKey = makeButton(left, "Get a key", 184, 176, 144, 38, Color3.fromRGB(42, 36, 43), 0, C.text, C.stroke, 0, {x = 450, y = 500}, C.text)
+
+new("Frame", {Position = UDim2.new(0, 356, 0, 28), Size = UDim2.new(0, 1, 1, -56), BackgroundColor3 = C.stroke, BorderSizePixel = 0}, canvas)
+
+-- ===== ฝั่งขวา =====
+local right = new("Frame", {Position = UDim2.new(0, 357, 0, 0), Size = UDim2.new(0, 244, 0, 340), BackgroundTransparency = 1}, canvas)
+
+label(right, "Detected game", 28, 30, 184, 14, 11, C.muted)
+
+local gameCard = new("Frame", {Position = UDim2.new(0, 28, 0, 50), Size = UDim2.new(0, 188, 0, 60), BackgroundColor3 = C.card, BorderSizePixel = 0}, right)
+corner(gameCard)
+stroke(gameCard)
+
+local thumb = new("ImageLabel", {
+	Position = UDim2.new(0, 11, 0, 11), Size = UDim2.new(0, 38, 0, 38),
+	BackgroundColor3 = C.panel, BorderSizePixel = 0,
+	Image = "rbxthumb://type=GameIcon&id=" .. tostring(game.GameId) .. "&w=150&h=150",
+}, gameCard)
+corner(thumb, 7)
+stroke(thumb)
+
+label(gameCard, gameName, 58, 15, 122, 14, 12, C.text)
+if currentMap then
+	label(gameCard, "Supported: " .. currentMap.name, 58, 32, 122, 13, 11, C.ok)
+else
+	label(gameCard, "Not in our list", 58, 32, 122, 13, 11, C.warn)
+end
+
+local executorName = "Unknown"
+pcall(function()
+	if typeof(identifyexecutor) == "function" then executorName = tostring((identifyexecutor())) end
+end)
+label(right, "Executor", 28, 126, 90, 14, 11, C.muted)
+label(right, executorName, 120, 126, 96, 14, 11, C.text, Enum.TextXAlignment.Right)
+label(right, "Status", 28, 148, 90, 14, 11, C.muted)
+local statusRight = label(right, "Key required", 120, 148, 96, 14, 11, C.warn, Enum.TextXAlignment.Right)
+
+new("Frame", {Position = UDim2.new(0, 28, 0, 176), Size = UDim2.new(0, 188, 0, 1), BackgroundColor3 = C.stroke, BorderSizePixel = 0}, right)
+
+local discord = new("TextButton", {
+	Position = UDim2.new(0, 28, 0, 190), Size = UDim2.new(0, 188, 0, 48),
+	BackgroundColor3 = C.card, Text = "", AutoButtonColor = false,
+}, right)
+corner(discord)
+stroke(discord)
+icon(discord, 13, 16, 325, 775, C.accent)
+label(discord, "Discord", 40, 10, 120, 14, 12, C.text)
+label(discord, "Contact admin / Get key", 40, 25, 132, 13, 11, C.muted)
+
+-- ปุ่มปิด
+local close = new("TextButton", {
+	Position = UDim2.new(0, 600 - 36, 0, 10), Size = UDim2.new(0, 26, 0, 26),
+	BackgroundColor3 = C.card, Text = "X", TextColor3 = C.muted, TextSize = 12,
+	Font = Enum.Font.GothamBold, AutoButtonColor = false,
+}, canvas)
+corner(close, 8)
+close.MouseEnter:Connect(function() tween(close, 0.12, {BackgroundColor3 = C.bad, TextColor3 = C.text}) end)
+close.MouseLeave:Connect(function() tween(close, 0.12, {BackgroundColor3 = C.card, TextColor3 = C.muted}) end)
+close.Activated:Connect(function() gui:Destroy() end)
+
+hover(submit, C.accent, Color3.fromRGB(245, 215, 255))
+hover(getKey, Color3.fromRGB(42, 36, 43), Color3.fromRGB(56, 48, 57))
+hover(discord, C.card, Color3.fromRGB(38, 31, 38))
+
+keyBox.Focused:Connect(function() tween(inputStroke, 0.12, {Color = C.accent}) end)
+
+-- ===== สถานะ =====
+local function showStatus(kind, msg)
+	statusLabel.Text = msg
+	if kind == "ok" then statusLabel.TextColor3 = C.ok
+	elseif kind == "warn" then statusLabel.TextColor3 = C.warn
+	elseif kind == "bad" then statusLabel.TextColor3 = C.bad
+	else statusLabel.TextColor3 = C.muted end
+end
+
+keyBox:GetPropertyChangedSignal("Text"):Connect(function()
+	statusLabel.Text = ""
+end)
+
+-- ===== ลิงก์ =====
+local function openLink(link)
+	local env = (getgenv and getgenv()) or _G
+	for _, name in ipairs({ "openurl", "open_url", "openbrowser", "open_browser" }) do
+		local fn = env[name]
+		if type(fn) == "function" and pcall(fn, link) then
+			return true
+		end
+	end
+
+	local code = link:match("discord%.gg/(%w+)")
+	local req = request or http_request or (syn and syn.request)
+	if code and req then
+		local ok, res = pcall(function()
+			return req({
+				Url = "http://127.0.0.1:6463/rpc?v=1",
+				Method = "POST",
+				Headers = {
+					["Content-Type"] = "application/json",
+					["Origin"] = "https://discord.com",
+				},
+				Body = HttpService:JSONEncode({
+					cmd = "INVITE_BROWSER",
+					args = { code = code },
+					nonce = HttpService:GenerateGUID(false),
+				}),
+			})
+		end)
+		if ok and type(res) == "table" and (res.Success or res.StatusCode == 200) then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function linkAction(link)
+	local copied = false
+	local fn = setclipboard or toclipboard
+	if fn then copied = pcall(fn, link) end
+
+	if openLink(link) then
+		showStatus("ok", "Link opened")
+	elseif copied then
+		showStatus("ok", "Link copied! Paste in your browser")
+	else
+		showStatus("warn", "Link: " .. link)
+	end
+end
+
+getKey.Activated:Connect(function() linkAction(GET_KEY_LINK) end)
+discord.Activated:Connect(function() linkAction(DISCORD_LINK) end)
+
+-- ===== ลากย้าย (ลากที่ส่วนหัว) =====
+do
+	local dragging, dragStart, startPos
+	canvas.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			if input.Position.Y - canvas.AbsolutePosition.Y < 90 then
+				dragging = true
+				dragStart = input.Position
+				startPos = root.Position
+				input.Changed:Connect(function()
+					if input.UserInputState == Enum.UserInputState.End then dragging = false end
+				end)
+			end
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch) then
+			local d = input.Position - dragStart
+			root.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+				startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end)
+end
+
+-- ===== แปลรหัส Error จาก Backend =====
+local REASON_TEXT = {
+	not_found     = "Key not found",
+	revoked       = "This key has been revoked",
+	expired       = "Key expired! Please get a new key",
+	wrong_game    = "Key is not valid for this game",
+	hwid_mismatch = "HWID mismatch (key bound to another device)",
+	script_off    = "Script is currently disabled/updating",
+	missing       = "Missing required parameters",
+	server_error  = "Server error, please try again",
+}
+
+-- ===== ระบบเช็กคีย์และโหลดสคริปต์ =====
+local busy = false
+
+local function verifyAndLoad(key, isAuto)
+	if busy then return end
+
+	key = key:gsub("%s+", ""):upper()
+	keyBox.Text = key
+
+	if key == "" then
+		if not isAuto then showStatus("bad", "Please enter a key") end
+		return
+	end
+
+	if not key:match("^PSH%-%x%x%x%x%x%x%-%x%x%x%x%x%x%-%x%x%x%x%x%x$") then
+		if not isAuto then showStatus("bad", "Invalid key format (PSH-XXXXXX-XXXXXX-XXXXXX)") end
+		return
+	end
+
+	local map = findMap()
+	if not map or not map.gameId then
+		if not isAuto then
+			showStatus("warn", "This map is not supported. PlaceId: " .. tostring(game.PlaceId))
+		end
+		return
+	end
+
+	busy = true
+	submit.Text = "Checking..."
+	statusRight.Text = "Verifying"
+	statusRight.TextColor3 = C.warn
+	showStatus("warn", "Verifying key with server...")
+
+	local res, err = postJson(LOADER_URL, {
+		key  = key,
+		hwid = getHWID(),
+		game = map.gameId,
+	})
+
+	if not res then
+		busy = false
+		submit.Text = "Submit"
+		statusRight.Text = "Error"
+		statusRight.TextColor3 = C.bad
+		showStatus("bad", err or "Connection error")
+		return
+	end
+
+	if res.ok and type(res.source) == "string" and res.source ~= "" then
+		-- บันทึกคีย์ไว้ใช้รอบหน้า
+		pcall(function()
+			if typeof(writefile) == "function" then
+				writefile(SAVE_FILE, key)
+			end
+		end)
+
+		getgenv().SCRIPT_KEY = key
+		submit.Text = "Loaded"
+		statusRight.Text = "Verified"
+		statusRight.TextColor3 = C.ok
+		showStatus("ok", "Key verified! Loading " .. map.name .. "...")
+
+		task.spawn(function()
+			local okRun, runErr = pcall(function()
+				loadstring(res.source)()
+			end)
+			if not okRun then
+				warn("Script error:", runErr)
+			end
+		end)
+
+		task.wait(1)
+		gui:Destroy()
+	else
+		busy = false
+		submit.Text = "Submit"
+		statusRight.Text = "Failed"
+		statusRight.TextColor3 = C.bad
+		local msg = REASON_TEXT[res.reason] or ("Invalid key (" .. tostring(res.reason) .. ")")
+		showStatus("bad", msg)
+
+		-- ลบไฟล์คีย์เก่าออกถ้าคีย์หมดอายุหรือใช้ไม่ได้แล้ว
+		if isAuto then
+			pcall(function()
+				if typeof(delfile) == "function" and typeof(isfile) == "function" and isfile(SAVE_FILE) then
+					delfile(SAVE_FILE)
+				end
+			end)
+		end
+	end
+end
+
+submit.Activated:Connect(function()
+	verifyAndLoad(keyBox.Text, false)
+end)
+
+keyBox.FocusLost:Connect(function(enterPressed)
+	tween(inputStroke, 0.12, {Color = C.stroke})
+	if enterPressed then
+		verifyAndLoad(keyBox.Text, false)
+	end
+end)
+
+-- ===== แสดง UI =====
+local shown = false
+for _, t in ipairs(targets) do
+	local ok = pcall(function() gui.Parent = t end)
+	if ok and gui.Parent == t then
+		shown = true
+		break
+	end
+end
+if not shown then warn(SCRIPT_NAME .. ": failed to parent UI") end
+
+-- ===== เช็กคีย์ที่เคยบันทึกไว้อัตโนมัติ =====
+task.spawn(function()
+	local savedKey = nil
+	pcall(function()
+		if typeof(isfile) == "function" and typeof(readfile) == "function" and isfile(SAVE_FILE) then
+			savedKey = readfile(SAVE_FILE)
+		end
+	end)
+	if savedKey and savedKey ~= "" then
+		verifyAndLoad(savedKey, true)
+	end
+end)
