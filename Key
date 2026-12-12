@@ -234,7 +234,7 @@ icon(inputBox, 13, 12, 975, 50, C.muted)
 
 local keyBox = new("TextBox", {
 	Position = UDim2.new(0, 40, 0, 0), Size = UDim2.new(1, -52, 1, 0),
-	BackgroundTransparency = 1, Text = "", PlaceholderText = "PSH-XXXXXX-XXXXXX-XXXXXX",
+	BackgroundTransparency = 1, Text = "", PlaceholderText = "PSH / BUY-XXXXXX-XXXXXX-XXXXXX",
 	PlaceholderColor3 = C.muted, TextColor3 = C.text, TextSize = 13, Font = FONT,
 	TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false,
 	ClipsDescendants = true,
@@ -445,8 +445,8 @@ local function verifyAndLoad(key, isAuto)
 		return
 	end
 
-	if not key:match("^PSH%-%x%x%x%x%x%x%-%x%x%x%x%x%x%-%x%x%x%x%x%x$") then
-		if not isAuto then showStatus("bad", "Invalid key format (PSH-XXXXXX-XXXXXX-XXXXXX)") end
+	if not (key:match("^PSH%-%x%x%x%x%x%x%-%x%x%x%x%x%x%-%x%x%x%x%x%x$") or key:match("^BUY%-%x%x%x%x%x%x%-%x%x%x%x%x%x%-%x%x%x%x%x%x$")) then
+		if not isAuto then showStatus("bad", "Invalid key format (PSH/BUY-XXXXXX-XXXXXX-XXXXXX)") end
 		return
 	end
 
